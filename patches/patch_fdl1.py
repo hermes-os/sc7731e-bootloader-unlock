@@ -24,6 +24,7 @@ BRANCH_AFTER    = bytes.fromhex("1a 00 00 ea") # b   0x50008c64  (the blx that j
 DHTB_SIZE_OFF   = 0x30                          # mImgSize (u32) in the DHTB header
 PAYLOAD_OFF     = 0x200
 CERT_HASH_TRAILING_OFF = 364                    # SHA256(payload) inside the appended cert
+CERT_SIZE       = 692                           # full appended cert (pubkey + hash + signature)
 # ------------------------------
 
 def main(src, dst):
@@ -31,6 +32,19 @@ def main(src, dst):
     assert d[:4] == b"DHTB", "not a DHTB image"
     mimg = struct.unpack_from("<I", d, DHTB_SIZE_OFF)[0]
     pstart, pend = PAYLOAD_OFF, PAYLOAD_OFF + mimg
+
+    # A corrupt/truncated DHTB header (wrong mImgSize) can still pass the magic
+    # and branch-byte checks below while the declared payload doesn't actually
+    # cover the branch, or the file is too short for the appended cert. Catch
+    # that here instead of silently writing past the real data.
+    if not (pstart <= BRANCH_FILE_OFF < pend):
+        sys.exit("declared payload (0x%x..0x%x) does not cover the branch at 0x%x -- "
+                  "corrupt or truncated DHTB header, refusing to patch"
+                  % (pstart, pend, BRANCH_FILE_OFF))
+    if pend + CERT_SIZE > len(d):
+        sys.exit("declared payload ends at 0x%x but the file is only %d bytes -- "
+                  "truncated loader (missing appended certificate), refusing to patch"
+                  % (pend, len(d)))
 
     cur = bytes(d[BRANCH_FILE_OFF:BRANCH_FILE_OFF+4])
     if cur != BRANCH_BEFORE:
